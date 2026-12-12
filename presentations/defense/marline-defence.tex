@@ -1,0 +1,212 @@
+% !TeX program = xelatex
+% Тема и титульный лист из report_presentation_template.
+% Сборка из этого каталога: xelatex marline-defence.tex (два прохода).
+\documentclass[aspectratio=169]{beamer}
+\usepackage{beamerthemesplit}
+\usetheme{SPbGU}
+\setbeamertemplate{navigation symbols}{}
+\usepackage{fontspec}
+\IfFontExistsTF{CMU Serif}
+ {\setmainfont{CMU Serif}\newfontfamily\russianfont{CMU Serif}}
+ {\setmainfont{Liberation Serif}\newfontfamily\russianfont{Liberation Serif}}
+\IfFontExistsTF{CMU Sans Serif}
+ {\setsansfont{CMU Sans Serif}\newfontfamily\russianfontsf{CMU Sans Serif}}
+ {\setsansfont{Liberation Sans}\newfontfamily\russianfontsf{Liberation Sans}}
+\setmonofont[Scale=0.85]{Liberation Mono}
+\newfontfamily\russianfonttt[Scale=0.85]{Liberation Mono}
+\usepackage{polyglossia}
+\setdefaultlanguage{russian}
+\setotherlanguage{english}
+\usepackage{tikz,booktabs}
+\usetikzlibrary{positioning,arrows.meta}
+
+\definecolor{IndexRed}{RGB}{162,25,32}
+\definecolor{IndexGray}{RGB}{85,85,85}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\dataref}[2]{\href{https://github.com/kevetka/marline-reports/blob/dd7cfe2c3aca782977783a896135db865d40e4c6/measurements/#1/README.md}{\textcolor{IndexRed}{#2}}}
+\newcommand{\source}[2]{\href{#1}{\textcolor{IndexRed}{#2}}}
+\newcommand{\pr}[1]{\source{https://github.com/SBC-avangard/marline/pull/#1}{PR~\##1}}
+\title[Бенчмаркинг скетчей MarLine]{Бенчмаркинг обработки скетчей\texorpdfstring{\\}{ }в SBC MarLine}
+\author[Шахов Андрей]{Шахов Андрей, группа 25.Б72-мм}
+\institute[СПбГУ]{}
+\date{}
+
+\begin{document}
+{
+\setbeamertemplate{footline}{}
+\begin{frame}
+  \includegraphics[width=1.4cm]{pictures/SPbGU_Logo.png}
+  \vspace{-35pt}
+  \hspace{-10pt}
+  \begin{center}
+    \begin{tabular}{c}
+      \scriptsize Санкт-Петербургский государственный университет \\
+      \scriptsize Кафедра системного программирования
+    \end{tabular}
+    \titlepage
+  \end{center}
+  \vfill
+  {\scriptsize
+    \textbf{Научный руководитель} \enspace Гориховский Вячеслав Игоревич\\
+    \textbf{Консультант} \enspace Дмитриевцев Алексей Сергеевич, младший инженер по разработке ПО, ООО «КНС ГРУПП»\par
+  }
+  \begin{center}
+    \vspace{5pt}
+    \scriptsize Санкт-Петербург\\2026
+  \end{center}
+\end{frame}
+}
+
+\begin{frame}{Введение}
+  \textbf{MarLine} — библиотека на Rust для дедупликации данных по сходству блоков.
+  \medskip
+
+  \begin{center}
+    \begin{tikzpicture}[
+      box/.style={draw=black!30,fill=black!4,rounded corners=2pt,text width=2.28cm,
+                  minimum height=1.22cm,align=center,inner sep=3pt,font=\small},
+      flow/.style={-{Stealth[length=2.2mm]},draw=IndexGray,semithick},
+      node distance=3.3mm
+    ]
+      \node[box,draw=IndexRed] (cdc) {Нарезка\\данных};
+      \node[box,right=of cdc] (sketch) {Построение\\скетчей};
+      \node[box,right=of sketch,draw=IndexRed] (index) {Поиск\\похожих блоков};
+      \node[box,right=of index,draw=IndexRed] (delta) {Дельта-\\кодирование};
+      \draw[flow] (cdc) -- (sketch);
+      \draw[flow] (sketch) -- (index);
+      \draw[flow] (index) -- (delta);
+    \end{tikzpicture}
+  \end{center}
+  \medskip
+
+  Скетч хранит признаки, по которым индекс ищет кандидатов для дельта-кодирования.
+  \smallskip
+
+  Общее время обработки скрывает вклад отдельной стадии. Замеры по стадиям показывают, где потрачено время и сколько операций выполнено.
+\end{frame}
+
+\begin{frame}{Постановка задачи}
+  \textbf{Цель} — измерять задержки по стадиям MarLine и воспроизводимо сравнивать операции индекса при росте базы.
+  \medskip
+  \begin{itemize}
+    \setlength\itemsep{7pt}
+    \item Разработать отключаемый сбор задержек и экспорт результатов.
+    \item Проверить сбор на исходниках ядра Linux и оценить накладные расходы.
+    \item Измерить построение индекса и поиск top-10 при разных размерах базы. Сравнить реализации на общей выборке.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Обзор подходов}
+  \begin{itemize}
+    \setlength\itemsep{9pt}
+    \item \textbf{Таймеры внутри приложения} позволяют измерять длительность операции в её реальном окружении. Для сравнения прогонов нужны единые стадии и способ агрегации.
+    \item \textbf{Criterion.rs} повторяет заданные операции на одинаковых входных данных. В бенчмарке он отдельно измеряет вставку и поиск по готовому индексу.
+    \item \textbf{ODESS} извлекает признаки сходства с помощью выборки по содержимому. Фиксированный seed даёт воспроизводимые скетчи для сравнения индексов.
+  \end{itemize}
+  \vfill
+  {\scriptsize
+    \source{https://bheisler.github.io/criterion.rs/book/}{Документация Criterion.rs} \quad
+    \source{https://doi.org/10.1109/ICDE51399.2021.00048}{Zou и др., ODESS}}
+\end{frame}
+
+\begin{frame}{Предлагаемое решение}
+  \textbf{Как \code{marline\_metrics} обрабатывает замер}
+  \begin{center}
+    \begin{tikzpicture}[
+      box/.style={draw=black!30,fill=black!4,rounded corners=2pt,
+                  minimum height=1.13cm,align=center,inner sep=3pt,font=\scriptsize},
+      flow/.style={-{Stealth[length=2.0mm]},draw=IndexGray,semithick},
+      node distance=3.1mm
+    ]
+      \node[box,text width=1.3cm] (timer) {Таймер\\стадии};
+      \node[box,text width=2.0cm,right=of timer,draw=IndexRed] (batch)
+        {\code{MetricsBatch}\\Локальный сбор};
+      \node[box,text width=2.5cm,right=of batch,draw=IndexRed] (recorder)
+        {\code{MetricsRecorder}\\Общие агрегаты};
+      \node[box,text width=1.30cm,right=of recorder] (snapshot) {Снимок};
+      \node[box,text width=1.40cm,right=of snapshot] (export) {CSV / JSON};
+      \draw[flow] (timer) -- (batch);
+      \draw[flow] (batch) -- (recorder);
+      \draw[flow] (recorder) -- (snapshot);
+      \draw[flow] (snapshot) -- (export);
+    \end{tikzpicture}
+  \end{center}
+  \begin{itemize}
+    \setlength\itemsep{5pt}
+    \item Стадии включаются по отдельности. Опция \code{runtime-metrics} управляет инструментацией при сборке.
+    \item Замеры накапливаются локально. Общая блокировка нужна один раз при слиянии пакета.
+    \item Снимок хранит число вызовов и статистику длительностей. Приложение \code{marline} экспортирует его в CSV и JSON.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Что показали замеры}
+  \small
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.45\textwidth}
+      \textbf{Полный поиск при росте базы}\par
+      \vspace{3pt}
+      \begin{tikzpicture}[x=3.44cm,y=1.10cm,font=\scriptsize]
+        \foreach \y/\n in {0/1,.301/2,.699/5,1/10,1.301/20,1.699/50,2/100,2.301/200} {
+          \draw[black!14] (0,\y) -- (1.18,\y);
+          \node[anchor=east,inner sep=2pt] at (0,\y) {\n};
+        }
+        \draw[black!55] (0,-.25) -- (1.18,-.25);
+        \draw[black!55] (0,-.25) -- (0,2.33);
+        \foreach \x/\name in {0/0,.3/{0,3},.6/{0,6},.9/{0,9},1.15/{1,15}} {
+          \draw[black!55] (\x,-.25) -- (\x,-.30);
+          \node[anchor=north,inner sep=2pt] at (\x,-.30) {\name};
+        }
+        \node[anchor=west,inner sep=0pt] at (0,2.42) {Время, с (лог. шкала)};
+        \node[anchor=north,inner sep=0pt] at (.59,-.60) {Записей в индексе, млн};
+        \draw[IndexGray,thick] plot coordinates {
+          (0.068221,0.9277504) (0.140867,1.2647424) (0.301002,1.6344563) (0.673777,2.0287154) (1.153574,2.2945737)
+        };
+        \draw[IndexRed,thick] plot coordinates {
+          (0.068221,-0.2001510) (0.140867,0.2131947) (0.301002,0.5879307) (0.673777,0.9352654) (1.153574,1.2123294)
+        };
+        \foreach \x/\y in {0.068221/0.9277504,0.140867/1.2647424,0.301002/1.6344563,0.673777/2.0287154,1.153574/2.2945737}
+          \fill[IndexGray] (\x,\y) circle [radius=1.4pt];
+        \foreach \x/\y in {0.068221/-0.2001510,0.140867/0.2131947,0.301002/0.5879307,0.673777/0.9352654,1.153574/1.2123294}
+          \fill[IndexRed] (\x,\y) circle [radius=1.4pt];
+      \end{tikzpicture}\par
+      {\scriptsize \textcolor{IndexGray}{\rule{7pt}{1.2pt} Обратный}
+      \quad\textcolor{IndexRed}{\rule{7pt}{1.2pt} Эвристический}}
+    \end{column}
+    \begin{column}{0.53\textwidth}
+      \textbf{Накладные расходы метрик}\par
+      \vspace{4pt}
+      {\scriptsize Palantir, по 10 прогонов на режим.}\par
+      \vspace{5pt}
+      {\footnotesize\setlength{\tabcolsep}{3.5pt}
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        Режим & Медиана, с & Сдвиг \\
+        \midrule
+        Без инструментации & 145,80 & \textemdash \\
+        Только проверки & 145,28 & $-0{,}35$\% \\
+        Сбор включён & 145,59 & $-0{,}15$\% \\
+        \bottomrule
+      \end{tabular}}\par
+      \vspace{6pt}
+      {\small При включённом сборе заметного замедления в этой серии не наблюдалось.}
+    \end{column}
+  \end{columns}
+  \vfill
+  {\scriptsize
+    \dataref{throughput}{Масштабирование} \quad
+    \dataref{index-comparison}{Сравнение трёх индексов} \quad
+    \dataref{metrics-overhead}{30 прогонов Palantir}}
+\end{frame}
+
+\begin{frame}{Результаты, выносимые на защиту}
+  \begin{itemize}
+    \setlength\itemsep{8pt}
+    \item \textbf{API сбора задержек по стадиям.} Интеграция в SBC, экспорт CSV и JSON. \pr{17}
+    \item \textbf{Проверка сбора метрик.} Три прогона Palantir на исходниках 14 версий ядра Linux подтвердили работоспособность сбора. В отдельной серии оценены накладные расходы.
+    \item \textbf{Воспроизводимый бенчмарк индекса.} На пяти размерах базы эвристический индекс выполнял полный поиск в 11,1\textendash{}13,4 раза быстрее обратного. \pr{27}
+  \end{itemize}
+  \vfill
+  {\scriptsize
+    \dataref{palantir-metrics}{Замеры стадий Palantir}}
+\end{frame}
+\end{document}

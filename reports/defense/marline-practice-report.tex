@@ -1,0 +1,77 @@
+% !TeX program = xelatex
+% Основано на brief-report-template.tex.
+% © Кафедра системного программирования, 2025, CC BY 4.0.
+% Компиляция: xelatex marline-practice-report.tex (два прохода).
+\documentclass[a4paper,10pt]{article}
+\usepackage[a4paper,top=8mm,bottom=8mm,left=8mm,right=8mm]{geometry}
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setdefaultlanguage[babelshorthands=true]{russian}
+\setotherlanguage{english}
+\setmainfont{Liberation Serif}
+\newfontfamily\russianfont{Liberation Serif}
+\setmonofont[Scale=0.78]{Liberation Mono}
+\newfontfamily\russianfonttt[Scale=0.78]{Liberation Mono}
+\setlength{\emergencystretch}{2em}
+\usepackage[tiny,compact]{titlesec}
+\usepackage{booktabs,enumitem,csquotes}
+\usepackage[colorlinks=true,urlcolor=blue,pdfusetitle]{hyperref}
+\usepackage{bookmark}
+\title{Бенчмаркинг обработки скетчей в SBC MarLine}
+\author{Шахов Андрей}
+\date{}
+\pagestyle{empty}
+\setlist[itemize]{nosep,topsep=2pt,leftmargin=1.6em}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\pr}[1]{\href{https://github.com/SBC-avangard/marline/pull/#1}{\##1}}
+\begin{document}
+\begin{center}
+  {\Large\bfseries Бенчмаркинг обработки скетчей в SBC MarLine\par}
+  \vspace{2pt}
+  Шахов Андрей
+\end{center}
+\vspace{-6pt}
+\begin{flushright}
+Группа: 25.Б72-мм\quad Кафедра: системного программирования\\
+Научный руководитель: Гориховский Вячеслав Игоревич\\
+Консультант: Дмитриевцев Алексей Сергеевич, младший инженер по разработке ПО, ООО «КНС ГРУПП»\\
+Номер семестра практики: 3
+\end{flushright}
+
+\section{Постановка задачи}
+MarLine — библиотека на Rust для дедупликации данных по сходству блоков. Библиотека представляет блоки данных скетчами (компактными наборами признаков) и использует их, чтобы находить похожие блоки для дельта-кодирования. \textbf{Цель работы} — воспроизводимо измерять стоимость построения индекса и поиска при росте базы, а также определять, какие стадии формируют задержку конвейера. Эти измерения помогают разработчикам MarLine сравнивать реализации индекса и выбирать участки для оптимизации.
+
+\section{Описание предлагаемого решения}
+Бенчмарк \code{throughput} строит скетчи \href{https://doi.org/10.1109/ICDE51399.2021.00048}{ODESS} с фиксированным seed на архивах ядра Linux. Для индекса берутся ранние версии, для запросов \textemdash{} последняя. Criterion отдельно измеряет вставку в пустой индекс и поиск top-10 по готовому индексу. Отпечаток нагрузки отделяет результаты для разных данных.
+
+Крейт \code{marline\_metrics} заменяет разрозненные таймеры общим API. \code{MetricsRecorder} включает стадии по отдельности, а \code{MetricsBatch} накапливает замеры локально и объединяет их под общей блокировкой при уничтожении. Опция \code{runtime-metrics} управляет инструментацией при сборке. Приложение \code{marline} измеряет CDC, стадии SBC и сквозное время, экспортирует агрегаты в CSV и JSON и оценивает перцентили по верхним границам бакетов.
+
+\section{Эксперименты}
+\textbf{Конфигурация тестового стенда.} Intel Core i9-13900H, 32 ГиБ ОЗУ, Fedora Linux 43 (ядро 6.17.1), \code{rustc}~1.99.0.
+
+\textbf{Масштабирование индекса.} Проверены индексы на 1, 2, 4, 8 и 13 версиях ядра Linux. Скетчи вставлялись в порядке \code{round-robin}, запросы брались из Linux~6.6.28. Для эвристик заданы $J=0{,}60$, $DF=200$ и $FP=1$, включён приоритет редких признаков. На каждый случай пришлось по 10 выборок Criterion. При 1,15 млн записей построение каждого индекса заняло около 0,8~с. Полный поиск занял $197{,}05 \pm 0{,}53$~с у обратного и $16{,}31 \pm 0{,}03$~с у эвристического индекса (среднее $\pm$ СКО), что соответствует 6,6 и 79,2~МиБ/с. Преимущество эвристического индекса по времени поиска составило $11{,}1$\textendash{}$13{,}4$ раза на проверенных размерах. \href{https://github.com/kevetka/marline-reports/blob/dd7cfe2c3aca782977783a896135db865d40e4c6/measurements/throughput/README.md}{Таблицы и данные полного прогона}.
+
+\textbf{Сравнение трёх индексов.} На общей выборке из 256 запросов top-10 и базе из 140\,867 скетчей среднее время прохода $\pm$ СКО составило $1099{,}43 \pm 5{,}37$~мс для линейного, $45{,}67 \pm 0{,}18$~мс для обратного и $4{,}02 \pm 0{,}03$~мс для эвристического индекса. \href{https://github.com/kevetka/marline-reports/blob/dd7cfe2c3aca782977783a896135db865d40e4c6/measurements/index-comparison/README.md}{Таблица и данные сравнения}.
+
+\textbf{Метрики стадий Palantir.} Три прогона \code{PalantirScrubber} на исходниках 14 версий ядра Linux подтвердили работоспособность сбора метрик. Для каждой версии система записала число вызовов и суммарное время по измеренным стадиям. Последнюю версию обработали повторно, поэтому в каждом прогоне было 15 шагов. Файлы каждой версии читались одним потоком в конфигурации \mbox{N3\_G4-3-2}. При переходе от Linux 6.1 к 6.2 среднее время CDC выросло с 3,68 до 4,15~с, а суммарное время дельта-кодирования снизилось с $11{,}83 \pm 0{,}23$ до $6{,}32 \pm 0{,}23$~с. Число вызовов кодирования сократилось примерно с 19 до 10,3 тыс., а время на вызов осталось около 0,62~мс. Сквозное время шага снизилось с 21,35 до 14,12~с. \href{https://github.com/kevetka/marline-reports/blob/dd7cfe2c3aca782977783a896135db865d40e4c6/measurements/palantir-metrics/README.md}{Таблица всех стадий и данные прогонов}.
+
+\textbf{Накладные расходы метрик.} На логическом CPU~4 выполнено по 10 прогонов каждого режима. Медиана сквозного времени составила 145,80~с без инструментации, 145,28~с при выключенном сборе и 145,59~с при включённом. Разница с базовой медианой составила 0,22\textendash{}0,52~с при СКО 0,91\textendash{}1,31~с. На этой нагрузке заметного замедления при включённом сборе не наблюдалось. \href{https://github.com/kevetka/marline-reports/blob/dd7cfe2c3aca782977783a896135db865d40e4c6/measurements/metrics-overhead/README.md}{Таблица и данные 30 прогонов}.
+
+\section{Заключение}
+\begin{itemize}
+  \item Подготовлен воспроизводимый бенчмарк построения индексов и полного поиска.
+  \item Разработан общий API для сбора метрик. Внедрён сбор задержек в SBC и приложении \code{marline}. Проверены агрегация замеров, сбор задержек по стадиям и экспорт в CSV и JSON.
+\end{itemize}
+
+\smallskip
+\noindent\textbf{Материалы работы.}
+\href{https://github.com/kevetka/marline-reports}{Репозиторий отчётов и презентаций}, \href{https://github.com/kevetka/marline-reports/blob/e175490/reports/rewiew_counclusions_and_firts_results.md}{обзор},
+\href{https://github.com/kevetka/marline-reports/tree/dd7cfe2c3aca782977783a896135db865d40e4c6/measurements}{таблицы и исходные замеры}.\par
+\noindent\textbf{Репозиторий и запросы на слияние.}
+\href{https://github.com/kevetka/marline_benchmarks}{Форк MarLine},
+\pr{17} (метрики стадий), \pr{27} (бенчмарк индекса).\par
+\noindent\textbf{Техническая документация.}
+\href{https://github.com/kevetka/marline_benchmarks/blob/dacfd2b/marline_index/README.md#throughput-benchmark}{Запуск бенчмарка},
+\href{https://github.com/SBC-avangard/marline/blob/f4a5e73/marline_metrics/README.md}{подключение и использование метрик}.\par
+\noindent\textbf{Статус работы.} PR~\#17 влит в основную ветку, PR~\#27 открыт для ревью.
+\end{document}
